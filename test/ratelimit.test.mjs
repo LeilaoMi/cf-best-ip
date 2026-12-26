@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MAX_LOCAL_KEYS, WRITE_INTERVAL_MS, createRateLimitState, hitRateLimit } from '../src/ratelimit.js';
+import { MAX_LOCAL_KEYS, WRITE_INTERVAL_MS, createRateLimitState, hitRateLimit, writeThreshold } from '../src/ratelimit.js';
 import worker from '../src/worker.js';
 
 /**
@@ -36,24 +36,36 @@ function strictKv(clock = () => Date.now(), init = {}) {
   };
 }
 
-test('hitRateLimit coalesces same-key writes to at most one per second', async () => {
+test('hitRateLimit writes nothing under the threshold, then coalesces writes', async () => {
   let t = 1_000_000;
   const kv = strictKv(() => t);
   const state = createRateLimitState();
   const hit = () => hitRateLimit({ kv, key: 'rate:x:1:ip', limit: 100, state, now: t });
-  for (let i = 1; i <= 10; i++) {
+  // writeThreshold(100) = 25: normal traffic counts in memory only, zero KV writes
+  assert.equal(writeThreshold(100), 25);
+  assert.equal(writeThreshold(30), 8);
+  assert.equal(writeThreshold(3), 5);
+  for (let i = 1; i <= 24; i++) {
     const r = await hit();
     assert.equal(r.limited, false);
     assert.equal(r.count, i);
+    assert.equal(r.wrote, false);
     assert.equal(r.degraded, null);
   }
+  assert.equal(kv.puts, 0);
+  const r25 = await hit();
+  assert.equal(r25.count, 25);
+  assert.equal(r25.wrote, true);
+  assert.equal(kv.puts, 1);
+  // further hits inside WRITE_INTERVAL_MS coalesce into no extra write
+  for (let i = 26; i <= 30; i++) assert.equal((await hit()).wrote, false);
   assert.equal(kv.puts, 1);
   assert.equal(kv.rejectedPuts, 0);
   t += WRITE_INTERVAL_MS;
   const r = await hit();
-  assert.equal(r.count, 11);
+  assert.equal(r.count, 31);
   assert.equal(r.wrote, true);
-  assert.equal(kv.store.get('rate:x:1:ip'), '11');
+  assert.equal(kv.store.get('rate:x:1:ip'), '31');
 });
 
 test('hitRateLimit still limits within one isolate and picks up counts from KV', async () => {
@@ -67,9 +79,10 @@ test('hitRateLimit still limits within one isolate and picks up counts from KV',
     results.push((await hitRateLimit({ kv, key: 'k', limit: 3, state, now: clock })).limited);
   }
   assert.deepEqual(results, [false, false, false, true, true]);
-  // the first over-limit hit is written once so other isolates see the key as limited; later blocked hits do not write
+  // under-threshold hits write nothing; the first over-limit hit is written once
+  // so other isolates see the key as limited; later blocked hits do not write
   assert.equal(kv.store.get('k'), '4');
-  assert.equal(kv.puts, 4);
+  assert.equal(kv.puts, 1);
   // exempt callers are counted but never limited
   clock = t + 9 * WRITE_INTERVAL_MS;
   assert.equal((await hitRateLimit({ kv, key: 'k', limit: 3, state, now: clock, exempt: true })).limited, false);
@@ -87,7 +100,8 @@ test('hitRateLimit fails open on KV write errors and degrades to local counting 
   const kv = strictKv(() => t);
   kv.failPut = true;
   const state = createRateLimitState();
-  const r = await hitRateLimit({ kv, key: 'p', limit: 5, state, now: t });
+  let r;
+  for (let i = 0; i < 5; i++) r = await hitRateLimit({ kv, key: 'p', limit: 5, state, now: t });
   assert.deepEqual({ limited: r.limited, wrote: r.wrote, degraded: r.degraded }, { limited: false, wrote: false, degraded: 'kv-put-failed' });
 
   kv.failPut = false;
