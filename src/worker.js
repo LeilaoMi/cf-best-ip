@@ -211,7 +211,7 @@ const SECURITY_HEADERS = {
   "x-frame-options": "DENY",
 };
 const NO_STORE_HEADERS = { "cache-control": "no-store, max-age=0" };
-const SUB_CACHE_HEADERS = { "cache-control": "public, max-age=300" };
+const SUB_CACHE_HEADERS = { "cache-control": "public, max-age=1800, s-maxage=1800, stale-while-revalidate=600" };
 function cspHeader(nonce) {
   const scriptSrc = nonce ? `'nonce-${nonce}'` : "'self'";
   return `default-src 'self'; script-src ${scriptSrc}; style-src 'unsafe-inline'; img-src * data:; connect-src 'self'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'`;
@@ -387,7 +387,7 @@ async function requireApiIpsAccess(request, env) {
 }
 async function requireSubAccess(request, env) {
   // 订阅被 DDNS/客户端高频轮询，加宽松限流防刷；ADMIN/API token 持有者豁免
-  return rateLimitByIp(request, env, "sub", "SUB_RATE_LIMIT", 120);
+  return rateLimitByIp(request, env, "sub", "SUB_RATE_LIMIT", 30);
 }
 
 /**
