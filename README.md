@@ -141,7 +141,7 @@ wrangler deploy
 | `DNS_TOP_N` | 可选 | 每个域名的记录数，默认 10 |
 | `DNS_MAX_CHANGE_RATIO` | 可选 | 每次最多替换比例，默认 0.3 |
 | `API_IPS_RATE_LIMIT` | 可选 | `/api/ips` 每 IP 每分钟次数，默认 60，`0` 关闭 |
-| `SUB_RATE_LIMIT` | 可选 | 订阅接口每 IP 每分钟次数，默认 120，`0` 关闭 |
+| `SUB_RATE_LIMIT` | 可选 | 订阅接口每 IP 每分钟次数，默认 30，`0` 关闭 |
 | `API_IPS_REQUIRE_TOKEN` + `API_IPS_TOKEN` | 可选 | `1` = `/api/ips` 需要 Bearer Token |
 | `ALLOW_PUBLIC_REFRESH` | 可选 | `1` = 允许无 Token 刷新，不推荐 |
 | `ECH_REPORT_TOKEN`（secret） | 可选 | ECH 探测器上报 `POST /api/ech-report` 的独立 Token；不配置则该接口返回 503（禁用）。也让探测器读 `/api/ips` 时放宽到 2000 行（见下文） |
@@ -320,8 +320,8 @@ ECH_REPORT_TOKEN=... go run . -api https://bestip.example.com            # 探�
 - **没有自测延迟**：Worker 不能连 Cloudflare 自家 IP，国内实测数据只来自 hostmonit 和 uouin，这两个源不稳定时实测池会变小。
 - **地理位置没意义**：Cloudflare 是任播网络，IP 地理库几乎都显示美国或加拿大。地理信息只在页面展示，不参与排序，也不写进订阅备注。
 - **上游会变**：社区源随时可能改格式或下线。失败的源会自动退避，`/api/stats` 的 `sourceStats` 可以看到每个源的数量和错误。
-- **限流是近似的，且 fail-open**：`/api/ips`、`/sub` 的每 IP 每分钟限流用 KV 计数。KV 同一个 key 每秒只能写一次，所以同一 isolate 内同一个计数 key 至少隔 1 秒才写一次 KV，其余请求只在内存里累加；计数取「KV 值」和「本 isolate 内存值」中较大者。被拦下的请求只在 KV 里的值还没超限时补写一次（让其它 isolate 也能看到超限），之后不再为被拦请求写 KV。KV 读写失败时请求照常放行（读失败时退回只按本 isolate 内存计数），不会因此返回 500。代价是跨 isolate / 机房可能少算几次，需要严格限流请再叠加 Cloudflare 边缘的速率限制规则。
-- **KV 限额**：限流计数写 KV。写入已按 key 合并（每个 key 每秒最多一次），但免费版每天只有 1000 次写入，订阅被大量不同 IP 高频拉取时仍要注意用量。
+- **限流是近似的，且 fail-open**：`/api/ips`、`/sub` 的每 IP 每分钟限流用 KV 计数。KV 同一个 key 每秒只能写一次，所以同一 isolate 内同一个计数 key 至少隔 10 秒才写一次 KV，且计数没到限额四分之一（下限 5）前只在内存里累加、完全不写 KV；计数取「KV 值」和「本 isolate 内存值」中较大者。被拦下的请求只在 KV 里的值还没超限时补写一次（让其它 isolate 也能看到超限），之后不再为被拦请求写 KV。KV 读写失败时请求照常放行（读失败时退回只按本 isolate 内存计数），不会因此返回 500。代价是跨 isolate / 机房可能少算几次，需要严格限流请再叠加 Cloudflare 边缘的速率限制规则。
+- **KV 限额**：限流计数写 KV。正常流量计数不落 KV（到限额四分之一才写、每 key 至少隔 10 秒），免费版每天 1000 次写入主要留给池子刷新；订阅被刷量时计数进阈值才会写。
 
 ---
 
