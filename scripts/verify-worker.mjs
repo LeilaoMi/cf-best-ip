@@ -28,7 +28,7 @@ const checks = [
   ['post-geo country blocklist', source.includes('地理补全后再执行一次国家黑名单')],
   ['critical source health', source.includes('criticalSourcesOk') && source.includes('critical-source-failed')],
   ['source alias signal stats', source.includes('sourceSignalName') && source.includes('independentSignals')],
-  ['sub cache headers', source.includes('SUB_CACHE_HEADERS') && source.includes('public, max-age=300')],
+  ['sub cache headers', source.includes('SUB_CACHE_HEADERS') && source.includes('public, max-age=1800')],
   ['dns managed query request count', source.includes('function listManagedARecords') && source.includes('cfApiRequests')],
   ['api ips access guard', source.includes('function requireApiIpsAccess') && source.includes('API_IPS_REQUIRE_TOKEN') && toml.includes('API_IPS_RATE_LIMIT')],
   ['optional aaaa sync', source.includes('CF_DNS_IPV6') && source.includes('AAAA') && toml.includes('CF_DNS_IPV6')],
